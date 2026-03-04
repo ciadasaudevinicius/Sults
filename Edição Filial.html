@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+<meta charset="UTF-8">
+<title>Editor Pro - Nível Canva</title>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.0/fabric.min.js"></script>
+
+<style>
+*{box-sizing:border-box}
+
+body{
+    margin:0;
+    font-family:'Segoe UI',system-ui,sans-serif;
+    background:linear-gradient(135deg,#f6f8fb,#eef1f7);
+    display:flex;
+    height:100vh;
+    color:#2c2c2c;
+}
+
+/* SIDEBAR */
+.sidebar{
+    width:240px;
+    background:#ffffffcc;
+    backdrop-filter:blur(12px);
+    padding:20px;
+    border-right:1px solid #e5e7eb;
+}
+
+.sidebar h2{
+    font-size:15px;
+    margin-bottom:18px;
+    font-weight:600;
+}
+
+.tool-btn{
+    width:100%;
+    padding:11px;
+    margin-bottom:10px;
+    background:#f3f4f6;
+    border:none;
+    border-radius:12px;
+    cursor:pointer;
+    font-size:14px;
+    transition:.2s;
+}
+
+.tool-btn:hover{
+    background:#e0e7ff;
+    transform:translateY(-2px);
+}
+
+/* MAIN */
+.main{
+    flex:1;
+    display:flex;
+    flex-direction:column;
+}
+
+.topbar{
+    height:60px;
+    background:#ffffffcc;
+    backdrop-filter:blur(12px);
+    display:flex;
+    align-items:center;
+    padding:0 25px;
+    border-bottom:1px solid #e5e7eb;
+    font-weight:600;
+}
+
+.canvas-area{
+    flex:1;
+    display:flex;
+    justify-content:center;
+    align-items:center;
+    background:radial-gradient(circle at center,#ffffff,#e9edf5);
+}
+
+canvas{
+    border-radius:16px;
+    box-shadow:0 20px 50px rgba(0,0,0,0.08);
+}
+
+/* PANEL */
+.panel{
+    width:270px;
+    background:#ffffffcc;
+    backdrop-filter:blur(12px);
+    border-left:1px solid #e5e7eb;
+    padding:20px;
+    display:flex;
+    flex-direction:column;
+}
+
+.panel h3{
+    font-size:14px;
+    margin-bottom:10px;
+    font-weight:600;
+}
+
+.panel input,.panel select{
+    width:100%;
+    margin-bottom:12px;
+    padding:8px;
+    border-radius:10px;
+    border:1px solid #e5e7eb;
+    background:#f9fafb;
+}
+
+.layers{
+    flex:1;
+    overflow-y:auto;
+    margin-top:10px;
+}
+
+.layer-item{
+    background:#f3f4f6;
+    padding:9px 12px;
+    border-radius:12px;
+    margin-bottom:8px;
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    cursor:pointer;
+    transition:.2s;
+}
+
+.layer-item:hover{ background:#e0e7ff; }
+.layer-item.active{ background:#6366f1; color:#fff; }
+.lock-btn{ cursor:pointer; }
+</style>
+</head>
+
+<body>
+
+<div class="sidebar">
+    <h2>🎨 Ferramentas</h2>
+
+    <button class="tool-btn" onclick="addText()">📝 Adicionar Texto</button>
+    <button class="tool-btn" onclick="triggerBase()">🖼️ Imagem Base</button>
+    <button class="tool-btn" onclick="triggerImage()">➕ Adicionar Imagem</button>
+    <button class="tool-btn" onclick="exportPNG()">📤 Exportar PNG</button>
+    <button class="tool-btn" onclick="triggerImport()">📂 Importar Projeto</button>
+
+    <input type="file" id="baseInput" hidden onchange="setBaseImage(event)">
+    <input type="file" id="imgInput" hidden onchange="addImage(event)">
+    <input type="file" id="importInput" hidden onchange="importProject(event)">
+</div>
+
+<div class="main">
+    <div class="topbar">✨ Editor Profissional</div>
+    <div class="canvas-area">
+        <canvas id="canvas"></canvas>
+    </div>
+</div>
+
+<div class="panel">
+    <h3>🔤 Propriedades</h3>
+
+    <label>Fonte</label>
+    <select id="fontFamily" onchange="updateText()">
+        <option>Arial</option>
+        <option>Verdana</option>
+        <option>Georgia</option>
+        <option>Impact</option>
+    </select>
+
+    <label>Tamanho</label>
+    <input type="number" id="fontSize" value="40" onchange="updateText()">
+
+    <label>Cor</label>
+    <input type="color" id="fontColor" onchange="updateText()">
+
+    <h3>🧱 Camadas</h3>
+    <div class="layers" id="layers"></div>
+</div>
+
+<script>
+const canvas = new fabric.Canvas('canvas');
+canvas.setWidth(900);
+canvas.setHeight(600);
+
+let zoom = 1;
+
+/* ZOOM */
+canvas.on('mouse:wheel', function(opt){
+    let delta = opt.e.deltaY;
+    zoom *= 0.999 ** delta;
+    zoom = Math.min(Math.max(zoom,0.2),5);
+    canvas.setZoom(zoom);
+    opt.e.preventDefault();
+});
+
+/* PAN */
+let isPanning=false,lastX,lastY;
+canvas.on("mouse:down",function(opt){
+    if(!opt.target){
+        isPanning=true;
+        lastX=opt.e.clientX;
+        lastY=opt.e.clientY;
+        canvas.defaultCursor="grabbing";
+    }
+});
+
+canvas.on("mouse:move",function(opt){
+    if(isPanning){
+        canvas.relativePan({
+            x:opt.e.clientX-lastX,
+            y:opt.e.clientY-lastY
+        });
+        lastX=opt.e.clientX;
+        lastY=opt.e.clientY;
+    }
+});
+
+canvas.on("mouse:up",function(){
+    isPanning=false;
+    canvas.defaultCursor="default";
+});
+
+/* HISTÓRICO */
+let history=[],historyIndex=-1,isRestoring=false;
+
+function saveHistory(){
+    if(isRestoring) return;
+    const json=canvas.toJSON(['isLocked']);
+    history=history.slice(0,historyIndex+1);
+    history.push(json);
+    historyIndex++;
+}
+
+function restoreHistory(index){
+    if(index<0||index>=history.length)return;
+    isRestoring=true;
+    canvas.loadFromJSON(history[index],()=>{
+        canvas.renderAll();
+        isRestoring=false;
+    });
+    historyIndex=index;
+}
+
+canvas.on("object:added",saveHistory);
+canvas.on("object:modified",saveHistory);
+canvas.on("object:removed",saveHistory);
+
+document.addEventListener("keydown",function(e){
+    if(e.ctrlKey && e.key==="z"){ e.preventDefault(); restoreHistory(historyIndex-1); }
+    if(e.ctrlKey && e.key==="y"){ e.preventDefault(); restoreHistory(historyIndex+1); }
+});
+
+/* TEXTO */
+function addText(){
+    const text=new fabric.IText("Novo Texto",{left:100,top:100,fontSize:40,fill:"#000"});
+    canvas.add(text);
+}
+
+/* IMAGEM BASE */
+function triggerBase(){ baseInput.click(); }
+
+function setBaseImage(event){
+    const file=event.target.files[0];
+    if(!file)return;
+
+    const reader=new FileReader();
+    reader.onload=function(e){
+        fabric.Image.fromURL(e.target.result,function(img){
+            canvas.clear();
+            zoom=1;
+            canvas.setZoom(1);
+            canvas.setViewportTransform([1,0,0,1,0,0]);
+
+            canvas.setWidth(img.width);
+            canvas.setHeight(img.height);
+
+            img.set({left:0,top:0,selectable:false,evented:false});
+            canvas.add(img);
+            canvas.sendToBack(img);
+
+            saveHistory();
+        });
+    };
+    reader.readAsDataURL(file);
+}
+
+/* IMAGEM */
+function triggerImage(){ imgInput.click(); }
+
+function addImage(event){
+    const reader=new FileReader();
+    reader.onload=function(e){
+        fabric.Image.fromURL(e.target.result,function(img){
+            img.scale(0.5);
+            img.set({left:150,top:150});
+            canvas.add(img);
+        });
+    };
+    reader.readAsDataURL(event.target.files[0]);
+}
+
+/* EXPORT */
+function exportPNG(){
+    const dataURL=canvas.toDataURL({format:'png'});
+    const link=document.createElement("a");
+    link.href=dataURL;
+    link.download="arte.png";
+    link.click();
+}
+
+function exportProject(){
+    const json=canvas.toJSON(['isLocked']);
+    const blob=new Blob([JSON.stringify(json)],{type:"application/json"});
+    const link=document.createElement("a");
+    link.href=URL.createObjectURL(blob);
+    link.download="projeto_editavel.json";
+    link.click();
+}
+
+function exportLockedProject(){
+    const json=canvas.toJSON(['isLocked']);
+    const locked=JSON.parse(JSON.stringify(json));
+
+    locked.objects.forEach(obj=>{
+        obj.selectable=false;
+        obj.evented=false;
+        obj.lockMovementX=true;
+        obj.lockMovementY=true;
+        obj.lockScalingX=true;
+        obj.lockScalingY=true;
+        obj.lockRotation=true;
+    });
+
+    const blob=new Blob([JSON.stringify(locked)],{type:"application/json"});
+    const link=document.createElement("a");
+    link.href=URL.createObjectURL(blob);
+    link.download="projeto_bloqueado.json";
+    link.click();
+}
+
+/* IMPORT */
+function triggerImport(){ importInput.click(); }
+
+function importProject(event){
+    const reader=new FileReader();
+    reader.onload=function(e){
+        canvas.loadFromJSON(e.target.result,()=>{
+            canvas.renderAll();
+            saveHistory();
+        });
+    };
+    reader.readAsText(event.target.files[0]);
+}
+
+/* TEXTO UPDATE */
+function updateText(){
+    const obj=canvas.getActiveObject();
+    if(!obj||obj.type!=="i-text")return;
+    obj.set({
+        fontFamily:fontFamily.value,
+        fontSize:parseInt(fontSize.value),
+        fill:fontColor.value
+    });
+    canvas.renderAll();
+}
+
+/* CAMADAS */
+function toggleLock(obj){
+    obj.isLocked=!obj.isLocked;
+    obj.set({
+        lockMovementX:obj.isLocked,
+        lockMovementY:obj.isLocked,
+        lockScalingX:obj.isLocked,
+        lockScalingY:obj.isLocked,
+        lockRotation:obj.isLocked,
+        selectable:!obj.isLocked
+    });
+    canvas.renderAll();
+    updateLayers();
+}
+
+function updateLayers(){
+    const container=document.getElementById("layers");
+    container.innerHTML="";
+    canvas.getObjects().slice().reverse().forEach(obj=>{
+        const div=document.createElement("div");
+        div.className="layer-item";
+        if(obj===canvas.getActiveObject()) div.classList.add("active");
+
+        div.innerHTML=`
+            <span>${obj.type}</span>
+            <span class="lock-btn">${obj.isLocked?"🔒":"🔓"}</span>
+        `;
+
+        div.onclick=()=>{
+            canvas.setActiveObject(obj);
+            canvas.renderAll();
+            updateLayers();
+        };
+
+        div.querySelector(".lock-btn").onclick=(e)=>{
+            e.stopPropagation();
+            toggleLock(obj);
+        };
+
+        container.appendChild(div);
+    });
+}
+
+canvas.on("selection:created",updateLayers);
+canvas.on("selection:updated",updateLayers);
+canvas.on("object:added",updateLayers);
+canvas.on("object:removed",updateLayers);
+
+</script>
+</body>
+</html>
